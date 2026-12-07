@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="3">
+      <stop offset="0" stop-color="#322921"/>
+      <stop offset="1" stop-color="#863B24"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="url(#bg)"/>
+  <g fill="none" transform="translate(0 -38)" stroke-linejoin="round">
+    <!-- Isometric grid tile -->
+    <path d="M188 638 512 800 836 638v36L512 836 188 674Z" fill="#863B24" stroke="#322921" stroke-width="14"/>
+    <path d="M188 638 512 476 836 638 512 800Z" fill="#ECD3CB" stroke="#FAF6ED" stroke-width="12"/>
+    <path d="M296 584 620 746M404 530 728 692M620 530 296 692M728 584 404 746"
+          stroke="#863B24" stroke-width="12" stroke-opacity=".65"/>
+    <!-- Lower block -->
+    <g stroke="#322921" stroke-width="14">
+      <path d="M296 492 512 384 728 492 512 600Z" fill="#DCAFA2"/>
+      <path d="M296 492 512 600v144L296 636Z" fill="#B24E30"/>
+      <path d="M512 600 728 492v144L512 744Z" fill="#863B24"/>
+    </g>
+    <!-- Upper block -->
+    <g stroke="#322921" stroke-width="14">
+      <path d="M404 352 512 298 620 352 512 406Z" fill="#FAF6ED"/>
+      <path d="M404 352 512 406v140L404 492Z" fill="#ECD3CB"/>
+      <path d="M512 406 620 352v140L512 546Z" fill="#DCAFA2"/>
+    </g>
+  </g>
+</svg>

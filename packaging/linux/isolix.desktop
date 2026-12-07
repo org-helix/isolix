@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=isolix
+GenericName=Isometric diagram editor
+GenericName[fr]=Éditeur de diagrammes isométriques
+Comment=Draw isometric architecture diagrams
+Comment[fr]=Dessinez des diagrammes d’architecture isométriques
+Exec=isolix %f
+Icon=isolix
+Terminal=false
+Categories=Graphics;
+Keywords=isometric;diagram;architecture;grid;isométrique;diagramme;grille;
+MimeType=application/x-isolix;
+StartupWMClass=isolix

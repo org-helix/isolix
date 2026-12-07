@@ -1,0 +1,34 @@
+[package]
+name = "isolix"
+version = "0.1.0"
+edition = "2024"
+description = "Isometric architecture diagrams: blocks on a grid, links, zones, SVG and PNG export. A Helix project."
+license = "GPL-3.0-only"
+authors = ["Helix contributors"]
+homepage = "https://openhelix.dev/"
+repository = "https://github.com/org-helix/isolix"
+
+[dependencies]
+eframe = { version = "0.37", features = ["persistence"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.18"
+sys-locale = "0.3"
+# Lucide icon font (ISC / MIT): the symbol on top of each block.
+lucide-icons = "1.77"
+# SVG export (text turned into paths) and PNG rendering of that SVG.
+resvg = { version = "0.50", default-features = false, features = ["text"] }
+
+# Icon and version information in isolix.exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Keep debug builds usable: optimise dependencies (egui, SVG rasteriser).
+[profile.dev.package."*"]
+opt-level = 2
