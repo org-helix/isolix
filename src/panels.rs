@@ -264,7 +264,15 @@ fn nothing(app: &App, ui: &mut Ui) {
         "Blocks: {n} · links: {l} · zones: {z}"
     )));
     ui.add_space(8.0);
-    for tip in [
+    let touch = [
+        tr("Pincer : zoomer", "Pinch: zoom"),
+        tr(
+            "Glisser le fond : déplacer la vue",
+            "Drag the background: pan",
+        ),
+        tr("Glisser un bloc : le déplacer", "Drag a block: move it"),
+    ];
+    let desktop = [
         tr("Molette : zoomer", "Scroll: zoom"),
         tr("Clic droit glissé : déplacer la vue", "Right drag: pan"),
         tr(
@@ -278,7 +286,13 @@ fn nothing(app: &App, ui: &mut Ui) {
         tr("Page ↑ ↓ : élément suivant", "Page ↑ ↓: next element"),
         tr("F : tout afficher", "F: show everything"),
         tr("I : isométrique / dessus", "I: isometric / top"),
-    ] {
-        ui.label(theme::muted(tip));
+    ];
+    let tips: &[&str] = if cfg!(target_os = "android") {
+        &touch
+    } else {
+        &desktop
+    };
+    for tip in tips {
+        ui.label(theme::muted(*tip));
     }
 }

@@ -281,6 +281,11 @@ fn style(style: &mut egui::Style) {
     s.menu_margin = Margin::same(8);
     s.combo_width = 160.0;
     s.text_edit_width = 160.0;
+    // Fingers need larger targets than a pointer.
+    if cfg!(target_os = "android") {
+        s.interact_size = vec2(44.0, 44.0);
+        s.button_padding = vec2(14.0, 10.0);
+    }
 
     let c = pal();
     let v = &mut style.visuals;

@@ -9,15 +9,22 @@ homepage = "https://openhelix.dev/"
 repository = "https://github.com/org-helix/isolix"
 
 [dependencies]
-eframe = { version = "0.37", features = ["persistence"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rfd = "0.18"
 sys-locale = "0.3"
 # Lucide icon font (ISC / MIT): the symbol on top of each block.
 lucide-icons = "1.77"
 # SVG export (text turned into paths) and PNG rendering of that SVG.
 resvg = { version = "0.50", default-features = false, features = ["text"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37", features = ["persistence"] }
+rfd = "0.18"
+
+# NativeActivity has no accessibility bridge in eframe, hence no `accesskit` there.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity", "default_fonts", "persistence", "wgpu"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 
 # Icon and version information in isolix.exe.
 [target.'cfg(windows)'.build-dependencies]

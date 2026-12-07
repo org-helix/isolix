@@ -14,11 +14,14 @@ use std::collections::BTreeSet;
 
 const MIN_ZOOM: f32 = 0.15;
 const MAX_ZOOM: f32 = 4.0;
+const TOUCH: bool = cfg!(target_os = "android");
 
 /// What the primary button is doing.
 pub enum Drag {
     /// Moving the selection; the cell already applied.
     Move([i32; 2]),
+    /// Panning with one finger.
+    Pan,
     /// Selecting everything in a screen rectangle.
     Band(Pos2),
     /// Drawing a zone from this cell.
@@ -198,15 +201,35 @@ fn pan_and_zoom(app: &mut App, ui: &Ui, bg: &egui::Response, rect: Rect) {
         return;
     };
     let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-    let factor = pinch * (scroll / 400.0).exp();
+    zoom_at(app, pointer - rect.center(), pinch * (scroll / 400.0).exp());
+}
+
+fn zoom_at(app: &mut App, anchor: Vec2, factor: f32) {
     if (factor - 1.0).abs() > f32::EPSILON {
         let old = app.zoom;
         let new = (old * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-        // Keep the point under the cursor fixed.
-        let anchor = pointer - rect.center();
+        // Keep the page point under the anchor fixed.
         app.offset = anchor - (anchor - app.offset) * (new / old);
         app.zoom = new;
     }
+}
+
+fn touch_gate(
+    mut contacts: usize,
+    mut blocked: bool,
+    phases: impl Iterator<Item = egui::TouchPhase>,
+) -> (usize, bool) {
+    for phase in phases {
+        match phase {
+            egui::TouchPhase::Start => contacts += 1,
+            egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                contacts = contacts.saturating_sub(1);
+            }
+            egui::TouchPhase::Move => {}
+        }
+        blocked |= contacts >= 2;
+    }
+    (contacts, blocked)
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
@@ -223,16 +246,54 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.fit_requested = false;
         fit(app, &items, rect);
     }
-    pan_and_zoom(app, ui, &bg, rect);
+    let (blocked, touching) = if TOUCH {
+        let id = bg.id.with("touch");
+        let (contacts, blocked) = ui.data_mut(|d| d.get_temp(id).unwrap_or((0, false)));
+        let (multi, touching, (contacts, blocked)) = ui.input(|i| {
+            // A quick second touch can start and end between frames.
+            let phases = i.raw.events.iter().filter_map(|event| match event {
+                egui::Event::Touch { phase, .. } => Some(*phase),
+                _ => None,
+            });
+            let multi = i.multi_touch();
+            (
+                multi,
+                i.any_touches(),
+                touch_gate(contacts, blocked || multi.is_some(), phases),
+            )
+        });
+        // Suppress the release frame too, then re-enable edits for the next tap.
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                (if touching { contacts } else { 0 }, blocked && touching),
+            )
+        });
+        if let Some(touch) = multi.filter(|touch| rect.contains(touch.start_pos)) {
+            app.offset += touch.translation_delta;
+            zoom_at(app, touch.center_pos - rect.center(), touch.zoom_delta);
+        }
+        (blocked, touching)
+    } else {
+        (false, false)
+    };
+    if blocked {
+        app.drag = None;
+    } else {
+        pan_and_zoom(app, ui, &bg, rect);
+    }
     let origin = rect.center() + app.offset;
     let zoom = app.zoom;
-    let page = |p: Pos2| {
+    let page = |origin: Pos2, p: Pos2| {
         let v = (p - origin) / zoom;
         [v.x, v.y]
     };
-    app.centre_cell = view.cell_at(page(rect.center()));
 
-    handle(app, ui, &bg, &items, &page);
+    if !blocked {
+        handle(app, ui, &bg, &items, &|p| page(origin, p));
+    }
+    let origin = rect.center() + app.offset;
+    app.centre_cell = view.cell_at(page(origin, rect.center()));
 
     // Build again: the input above may have changed the diagram.
     paint(&painter, &build(app), origin, zoom);
@@ -255,8 +316,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             Stroke::new(2.0, pal().accent),
         ));
     };
-    if let Some(pointer) = pointer {
-        let cell = view.cell_at(page(pointer));
+    if (!TOUCH || (touching && !blocked))
+        && let Some(pointer) = pointer
+    {
+        let cell = view.cell_at(page(origin, pointer));
         match app.tool {
             Tool::Place(kind) => {
                 outline(cell, cell);
@@ -297,15 +360,21 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 
     let hint = match app.tool {
+        Tool::Place(_) if TOUCH => tr("Touchez pour placer", "Tap to place"),
         Tool::Place(_) => tr(
             "Cliquez pour placer (ou Entrée) · Échap pour terminer",
             "Click to place (or Enter) · Esc to finish",
+        ),
+        Tool::Link if TOUCH => tr(
+            "Touchez le bloc de départ, puis celui d'arrivée",
+            "Tap the first block, then the second",
         ),
         Tool::Link => tr(
             "Cliquez sur le bloc de départ puis d'arrivée · Échap pour terminer",
             "Click the first block, then the second · Esc to finish",
         ),
         Tool::Zone => tr("Glissez pour dessiner une zone", "Drag to draw a zone"),
+        Tool::Text if TOUCH => tr("Touchez pour écrire au sol", "Tap to write on the floor"),
         Tool::Text => tr("Cliquez pour écrire au sol", "Click to write on the floor"),
         Tool::Select if app.doc.all_ids().is_empty() => tr(
             "Choisissez un bloc à gauche, ou ouvrez l'exemple dans le menu Fichier",
@@ -355,7 +424,7 @@ fn handle(
     let view = app.view();
     let space = ui.input(|i| i.key_down(egui::Key::Space));
     let toggle = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
-    let reach = 6.0 / app.zoom;
+    let reach = (if TOUCH { 16.0 } else { 6.0 }) / app.zoom;
     let Some(pointer) = bg.interact_pointer_pos() else {
         app.drag = None;
         return;
@@ -379,12 +448,18 @@ fn handle(
                         app.selection.insert(id);
                     }
                     Some(Drag::Move(cell))
+                } else if TOUCH {
+                    app.offset += pointer - start;
+                    Some(Drag::Pan)
                 } else {
                     Some(Drag::Band(start))
                 }
             }
             _ => None,
         };
+    } else if TOUCH && matches!(app.drag, Some(Drag::Pan)) && bg.dragged_by(PointerButton::Primary)
+    {
+        app.offset += bg.drag_delta();
     }
 
     if bg.dragged_by(PointerButton::Primary)
@@ -505,6 +580,20 @@ mod tests {
     use super::*;
     use crate::iso::View;
     use crate::model::{Diagram, Kind};
+
+    #[test]
+    fn a_pinch_blocks_edits_through_the_last_release() {
+        use egui::TouchPhase::{End, Start};
+
+        assert_eq!(touch_gate(0, false, [Start].into_iter()), (1, false));
+        assert_eq!(touch_gate(1, false, [Start, End].into_iter()), (1, true));
+        assert_eq!(touch_gate(1, true, [End].into_iter()), (0, true));
+        assert_eq!(touch_gate(0, false, [Start, End].into_iter()), (0, false));
+        assert_eq!(
+            touch_gate(0, false, [Start, Start, End, End].into_iter()),
+            (0, true)
+        );
+    }
 
     #[test]
     fn a_click_picks_the_block_under_it() {

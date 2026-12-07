@@ -54,6 +54,10 @@ On Linux, building needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev` and t
 
 Code map: `model.rs` (the diagram), `iso.rs` (projection), `scene.rs` (diagram to flat shapes), `shapes.rs` (the blocks), `canvas.rs` (painting and mouse), `export.rs` (SVG and PNG), `app.rs` (state, menus, shortcuts), `panels.rs` (library and properties), `io.rs`, `history.rs`, `example.rs`, `theme.rs`, `titlebar.rs`, `i18n.rs`. The plan is in [docs/PLAN.md](docs/PLAN.md).
 
+### Android (in progress, not released)
+
+`bash packaging/android/build-apk.sh` builds `dist/isolix-android.apk` (arm64, Android 11 or later, debug-signed) with the SDK, the NDK and `rustup target add aarch64-linux-android`. Diagrams and exports go to `Download/isolix`.
+
 ## Releasing
 
 Raise `version` in `Cargo.toml`, write `docs/releases/vX.Y.Z.md`, push a `vX.Y.Z` tag: `.github/workflows/release.yml` builds the Windows installer, the macOS disk image and the Linux AppImage.

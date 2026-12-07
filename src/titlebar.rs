@@ -17,6 +17,7 @@ use eframe::egui::{
 pub const HEIGHT: f32 = 44.0;
 const BUTTON_WIDTH: f32 = 46.0;
 const MACOS: bool = cfg!(target_os = "macos");
+use crate::files::ANDROID;
 /// Room left for the macOS traffic lights.
 const MACOS_LIGHTS: f32 = 68.0;
 
@@ -47,16 +48,21 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     // Background first: every widget added afterwards takes its clicks before it.
     let background = ui.interact(bar, Id::unique("isolix-titlebar"), Sense::click_and_drag());
-    if background.drag_started_by(egui::PointerButton::Primary) {
+    if !ANDROID && background.drag_started_by(egui::PointerButton::Primary) {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
-    if background.double_clicked() {
+    if !ANDROID && background.double_clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     }
 
     document_name(app, ui.painter(), bar);
 
-    let buttons_width = if MACOS { 0.0 } else { 3.0 * BUTTON_WIDTH };
+    let buttons_width = match (MACOS, ANDROID) {
+        (true, _) => 0.0,
+        // Undo and redo, for want of a keyboard.
+        (_, true) => 2.0 * BUTTON_WIDTH,
+        _ => 3.0 * BUTTON_WIDTH,
+    };
     let left = Rect::from_min_max(bar.min, pos2(bar.right() - buttons_width, bar.bottom()));
     ui.scope_builder(
         UiBuilder::new()
@@ -81,7 +87,41 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         },
     );
 
-    if !MACOS {
+    if ANDROID {
+        let mut right = bar.right();
+        for (undo, glyph, enabled, label) in [
+            (
+                false,
+                lucide_icons::Icon::Redo2,
+                app.can_redo(),
+                tr("Rétablir", "Redo"),
+            ),
+            (
+                true,
+                lucide_icons::Icon::Undo2,
+                app.can_undo(),
+                tr("Annuler", "Undo"),
+            ),
+        ] {
+            right -= BUTTON_WIDTH;
+            let rect = Rect::from_min_max(
+                pos2(right, bar.top()),
+                pos2(right + BUTTON_WIDTH, bar.bottom()),
+            );
+            let text = RichText::new(char::from(glyph))
+                .family(theme::icon_font())
+                .size(20.0);
+            let button = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                ui.add_enabled(
+                    enabled,
+                    egui::Button::new(text).frame(false).min_size(rect.size()),
+                )
+            });
+            if button.inner.on_hover_text(label).clicked() {
+                app.undo_redo(undo);
+            }
+        }
+    } else if !MACOS {
         let mut right = bar.right();
         for button in [
             WindowButton::Close,
@@ -176,7 +216,7 @@ pub fn resize_edges(ui: &mut Ui, window: Rect) {
     let full = ctx.input(|i| {
         i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
     });
-    if MACOS || full {
+    if MACOS || ANDROID || full {
         return;
     }
     let (t, k) = (5.0, 12.0); // edge thickness, corner size

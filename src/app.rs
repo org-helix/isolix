@@ -1,6 +1,7 @@
 //! Application state, menus, file handling and keyboard shortcuts.
 
 use crate::canvas::Drag;
+use crate::files::{self, ANDROID};
 use crate::history::History;
 use crate::i18n::{self, Lang, tr};
 use crate::iso::View;
@@ -62,6 +63,11 @@ pub struct App {
     pending: Option<Pending>,
     allow_close: bool,
     last_title: String,
+    /// Android: the diagrams offered by "Open".
+    browser: Option<Vec<PathBuf>>,
+    /// Android: where the work in progress is kept, and what is there.
+    draft: Option<PathBuf>,
+    drafted: Diagram,
 }
 
 const PREFS_KEY: &str = "isolix-prefs";
@@ -102,7 +108,11 @@ fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: Option<KeyboardShortcu
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        open: Option<PathBuf>,
+        draft: Option<PathBuf>,
+    ) -> Self {
         let prefs: Prefs = cc
             .storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
@@ -132,9 +142,17 @@ impl App {
             pending: None,
             allow_close: false,
             last_title: String::new(),
+            browser: None,
+            draft,
+            drafted: Diagram::default(),
         };
         if let Some(path) = open {
             app.open_path(path);
+        } else if let Some(Ok(doc)) = app.draft.as_deref().map(io::load) {
+            // Restored as unsaved work: `saved` stays empty.
+            app.drafted = doc.clone();
+            app.history.reset(&doc);
+            app.doc = doc;
         }
         app
     }
@@ -209,7 +227,7 @@ impl App {
         self.selection = self.doc.paste(&copy);
     }
 
-    fn undo_redo(&mut self, undo: bool) {
+    pub fn undo_redo(&mut self, undo: bool) {
         let step = if undo {
             self.history.undo(&self.doc)
         } else {
@@ -277,8 +295,9 @@ impl App {
     fn perform(&mut self, action: Pending, ctx: &egui::Context) {
         match action {
             Pending::New => self.replace(Diagram::default(), None),
+            Pending::Open if ANDROID => self.browser = Some(files::saved(io::EXTENSION)),
             Pending::Open => {
-                if let Some(path) = file_dialog().pick_file() {
+                if let Some(path) = files::pick(filter_name(), io::EXTENSION) {
                     self.open_path(path);
                 }
             }
@@ -311,15 +330,7 @@ impl App {
 
     fn save_as(&mut self) -> bool {
         let name = self.name_as(io::EXTENSION);
-        match file_dialog().set_file_name(name).save_file() {
-            Some(mut path) => {
-                if path.extension().is_none() {
-                    path.set_extension(io::EXTENSION);
-                }
-                self.save_to(path)
-            }
-            None => false,
-        }
+        files::save_as(&name, filter_name(), io::EXTENSION).is_some_and(|path| self.save_to(path))
     }
 
     fn save_to(&mut self, path: PathBuf) -> bool {
@@ -348,16 +359,10 @@ impl App {
     }
 
     fn export(&mut self, extension: &str) {
-        let Some(mut path) = rfd::FileDialog::new()
-            .add_filter(extension.to_uppercase(), &[extension])
-            .set_file_name(self.name_as(extension))
-            .save_file()
-        else {
+        let name = self.name_as(extension);
+        let Some(path) = files::save_as(&name, &extension.to_uppercase(), extension) else {
             return;
         };
-        if path.extension().is_none() {
-            path.set_extension(extension);
-        }
         let bytes = if extension == "svg" {
             export::svg(&self.doc, self.view(), self.dark).map(String::into_bytes)
         } else {
@@ -533,7 +538,8 @@ impl App {
             }
             ui.separator();
             let copy = tr("Copier l'image", "Copy image");
-            if item(ui, true, copy, Some(cmd_shift(Key::C))) {
+            // egui has no image clipboard on Android.
+            if !ANDROID && item(ui, true, copy, Some(cmd_shift(Key::C))) {
                 self.copy_image(&ctx);
             }
             let png = tr("Exporter en PNG…", "Export as PNG…");
@@ -543,8 +549,7 @@ impl App {
             if item(ui, true, tr("Exporter en SVG…", "Export as SVG…"), None) {
                 self.export("svg");
             }
-            ui.separator();
-            if item(ui, true, tr("Quitter", "Quit"), None) {
+            if !ANDROID && item(ui, true, tr("Quitter", "Quit"), None) {
                 self.request(Pending::Quit, &ctx);
             }
         });
@@ -627,6 +632,48 @@ impl App {
         });
     }
 
+    fn browser_modal(&mut self, ctx: &egui::Context) {
+        let Some(list) = &self.browser else { return };
+        let mut chosen = None;
+        let modal = egui::Modal::new(egui::Id::unique("isolix-open")).show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            ui.label(theme::title(tr("Ouvrir", "Open")));
+            if list.is_empty() {
+                ui.label(theme::muted(tr(
+                    "Aucun schéma dans Download/isolix.",
+                    "No diagram in Download/isolix.",
+                )));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for path in list {
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        if ui.button(name).clicked() {
+                            chosen = Some(path.clone());
+                        }
+                    }
+                });
+            ui.add_space(8.0);
+            theme::ghost_button(ui, tr("Annuler", "Cancel")).clicked()
+        });
+        let closed = modal.inner || modal.should_close();
+        if let Some(path) = chosen {
+            self.browser = None;
+            self.open_path(path);
+        } else if closed {
+            self.browser = None;
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo(&self.doc)
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
     fn pending_modal(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending else { return };
         let mut choice = None;
@@ -677,10 +724,8 @@ impl App {
     }
 }
 
-fn file_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new()
-        .add_filter(tr("Schéma isolix", "isolix diagram"), &[io::EXTENSION])
-        .add_filter(tr("Tous les fichiers", "All files"), &["*"])
+fn filter_name() -> &'static str {
+    tr("Schéma isolix", "isolix diagram")
 }
 
 impl eframe::App for App {
@@ -729,15 +774,29 @@ impl eframe::App for App {
             .exact_size(208.0)
             .frame(side())
             .show(ui, |ui| panels::library(self, ui));
-        Panel::right("properties")
-            .show_separator_line(false)
-            .resizable(false)
-            .exact_size(236.0)
-            .frame(side())
-            .show(ui, |ui| panels::properties(self, ui));
+        // A narrow screen (tablet held upright) shows the properties only when they matter.
+        if window.width() >= 900.0 || !self.selection.is_empty() {
+            Panel::right("properties")
+                .show_separator_line(false)
+                .resizable(false)
+                .exact_size(236.0)
+                .frame(side())
+                .show(ui, |ui| panels::properties(self, ui));
+        }
         CentralPanel::no_frame().show(ui, |ui| canvas::show(self, ui));
         titlebar::resize_edges(ui, window);
         self.pending_modal(&ctx);
+        self.browser_modal(&ctx);
+
+        if let Some(draft) = &self.draft
+            && self.doc != self.drafted
+            && !ctx.input(|i| i.pointer.any_down())
+        {
+            match io::write(draft, io::to_string(&self.doc).as_bytes()) {
+                Ok(()) => self.drafted = self.doc.clone(),
+                Err(e) => self.set_status(e, true),
+            }
+        }
 
         // One undo step per settled edit: not in the middle of a drag or of typing.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
