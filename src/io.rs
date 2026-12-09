@@ -77,6 +77,31 @@ pub fn load(path: &Path) -> Result<Diagram, String> {
     from_str(&std::fs::read_to_string(path).map_err(fail)?)
 }
 
+/// Pasted text that claims to be an isolix diagram (other text is not ours to complain about).
+pub fn looks_like_diagram(text: &str) -> bool {
+    text.trim_start().starts_with('{') && text.contains(&format!("\"{FORMAT}\""))
+}
+
+/// The draft's file is named in a file next to it.
+fn draft_path_file(draft: &Path) -> std::path::PathBuf {
+    draft.with_extension("path")
+}
+
+pub fn write_draft(draft: &Path, diagram: &Diagram, file: Option<&Path>) -> Result<(), String> {
+    let name = file
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    write(&draft_path_file(draft), name.as_bytes())?;
+    write(draft, to_string(diagram).as_bytes())
+}
+
+/// The work kept by [`write_draft`], with the file it belongs to.
+pub fn load_draft(draft: &Path) -> Option<(Diagram, Option<std::path::PathBuf>)> {
+    let diagram = load(draft).ok()?;
+    let name = std::fs::read_to_string(draft_path_file(draft)).unwrap_or_default();
+    Some((diagram, (!name.is_empty()).then(|| name.into())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +116,27 @@ mod tests {
         write(&path, to_string(&d).as_bytes()).unwrap();
         assert_eq!(load(&path).unwrap(), d);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_draft_comes_back_with_its_file() {
+        let dir = std::env::temp_dir().join(format!("isolix-draft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (draft, file) = (dir.join("draft.isolix"), dir.join("a.isolix"));
+        let d = crate::example::build();
+        write_draft(&draft, &d, Some(&file)).unwrap();
+        assert_eq!(load_draft(&draft), Some((d.clone(), Some(file))));
+        write_draft(&draft, &d, None).unwrap();
+        assert_eq!(load_draft(&draft), Some((d, None)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_diagrams_are_pasted() {
+        let d = crate::example::build();
+        assert!(looks_like_diagram(&to_string(&d)));
+        assert!(!looks_like_diagram("hello"));
+        assert!(!looks_like_diagram("{\"a\": 1}"));
     }
 
     #[test]

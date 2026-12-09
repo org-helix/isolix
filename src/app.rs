@@ -67,7 +67,7 @@ pub struct App {
     browser: Option<Vec<PathBuf>>,
     /// Android: where the work in progress is kept, and what is there.
     draft: Option<PathBuf>,
-    drafted: Diagram,
+    drafted: (Diagram, Option<PathBuf>),
 }
 
 const PREFS_KEY: &str = "isolix-prefs";
@@ -144,13 +144,15 @@ impl App {
             last_title: String::new(),
             browser: None,
             draft,
-            drafted: Diagram::default(),
+            drafted: Default::default(),
         };
         if let Some(path) = open {
             app.open_path(path);
-        } else if let Some(Ok(doc)) = app.draft.as_deref().map(io::load) {
-            // Restored as unsaved work: `saved` stays empty.
-            app.drafted = doc.clone();
+        } else if let Some((doc, path)) = app.draft.as_deref().and_then(io::load_draft) {
+            // Unsaved only where it differs from its file (or from nothing, without one).
+            let saved = path.as_deref().and_then(|p| io::load(p).ok());
+            app.replace(saved.unwrap_or_default(), path.clone());
+            app.drafted = (doc.clone(), path);
             app.history.reset(&doc);
             app.doc = doc;
         }
@@ -399,7 +401,7 @@ impl App {
                         self.delete_selection();
                     }
                 }
-                Event::Paste(text) => match io::from_str(&text) {
+                Event::Paste(text) if io::looks_like_diagram(&text) => match io::from_str(&text) {
                     Ok(other) => self.selection = self.doc.paste(&other),
                     Err(e) => self.set_status(e, true),
                 },
@@ -789,11 +791,11 @@ impl eframe::App for App {
         self.browser_modal(&ctx);
 
         if let Some(draft) = &self.draft
-            && self.doc != self.drafted
+            && (self.doc != self.drafted.0 || self.path != self.drafted.1)
             && !ctx.input(|i| i.pointer.any_down())
         {
-            match io::write(draft, io::to_string(&self.doc).as_bytes()) {
-                Ok(()) => self.drafted = self.doc.clone(),
+            match io::write_draft(draft, &self.doc, self.path.as_deref()) {
+                Ok(()) => self.drafted = (self.doc.clone(), self.path.clone()),
                 Err(e) => self.set_status(e, true),
             }
         }
