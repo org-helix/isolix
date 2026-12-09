@@ -45,3 +45,21 @@ jobs:
             target/release/isolix
             target/release/isolix.exe
           if-no-files-found: error
+
+  android:
+    name: Android (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: |
+          ndk_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android30-clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          cargo clippy --lib --target aarch64-linux-android -- -D warnings
