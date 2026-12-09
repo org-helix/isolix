@@ -192,6 +192,14 @@ fn shifted(cell: [i32; 2], d: [i32; 2]) -> [i32; 2] {
     ]
 }
 
+/// `cell` moved by `d`, or `None` when that leaves the grid.
+fn moved(cell: [i32; 2], d: [i32; 2]) -> Option<[i32; 2]> {
+    let to = [cell[0].checked_add(d[0])?, cell[1].checked_add(d[1])?];
+    to.iter()
+        .all(|v| (-LIMIT..=LIMIT).contains(v))
+        .then_some(to)
+}
+
 fn overlap(a: [i32; 2], sa: u8, b: [i32; 2], sb: u8) -> bool {
     let (sa, sb) = (i32::from(sa), i32::from(sb));
     a[0] < b[0] + sb && b[0] < a[0] + sa && a[1] < b[1] + sb && b[1] < a[1] + sa
@@ -312,27 +320,41 @@ impl Diagram {
             .retain(|l| !ids.contains(&l.id) && nodes.contains(&l.from) && nodes.contains(&l.to));
     }
 
-    /// Moves the elements by `d` cells. Nothing moves if a block would land on another one.
+    /// Moves the elements by `d` cells. Nothing moves if a block would land on another one,
+    /// or if anything would leave the grid (clamping one element would squash the group).
     pub fn shift(&mut self, ids: &BTreeSet<Id>, d: [i32; 2]) -> bool {
-        let blocked = self.nodes.iter().filter(|n| ids.contains(&n.id)).any(|n| {
-            let to = shifted(n.cell, d);
-            self.nodes
-                .iter()
-                .filter(|o| !ids.contains(&o.id))
-                .any(|o| overlap(to, n.size, o.cell, o.size))
-        });
+        let nodes = self.nodes.iter().filter(|n| ids.contains(&n.id));
+        let zones = self.zones.iter().filter(|z| ids.contains(&z.id));
+        let texts = self.texts.iter().filter(|t| ids.contains(&t.id));
+        let cells = nodes.clone().map(|n| n.cell);
+        let cells = cells
+            .chain(zones.map(|z| z.cell))
+            .chain(texts.map(|t| t.cell));
+        let off_grid = cells.into_iter().any(|c| moved(c, d).is_none());
+        let blocked = off_grid
+            || nodes.into_iter().any(|n| {
+                let to = moved(n.cell, d).unwrap_or(n.cell);
+                self.nodes
+                    .iter()
+                    .filter(|o| !ids.contains(&o.id))
+                    .any(|o| overlap(to, n.size, o.cell, o.size))
+            });
         if blocked {
             return false;
         }
-        for n in self.nodes.iter_mut().filter(|n| ids.contains(&n.id)) {
-            n.cell = shifted(n.cell, d);
-        }
-        for z in self.zones.iter_mut().filter(|z| ids.contains(&z.id)) {
-            z.cell = shifted(z.cell, d);
-        }
-        for t in self.texts.iter_mut().filter(|t| ids.contains(&t.id)) {
-            t.cell = shifted(t.cell, d);
-        }
+        let step = |cell: &mut [i32; 2]| *cell = moved(*cell, d).unwrap_or(*cell);
+        self.nodes
+            .iter_mut()
+            .filter(|n| ids.contains(&n.id))
+            .for_each(|n| step(&mut n.cell));
+        self.zones
+            .iter_mut()
+            .filter(|z| ids.contains(&z.id))
+            .for_each(|z| step(&mut z.cell));
+        self.texts
+            .iter_mut()
+            .filter(|t| ids.contains(&t.id))
+            .for_each(|t| step(&mut t.cell));
         true
     }
 
@@ -427,13 +449,6 @@ impl Diagram {
     /// Rejects files that would break the editor: ids, references and sizes.
     pub fn validate(&self) -> Result<(), String> {
         let count = self.nodes.len() + self.links.len() + self.zones.len() + self.texts.len();
-        if count > 5000 {
-            return Err(tr(
-                "Trop d'éléments (5000 au plus).",
-                "Too many elements (5000 at most).",
-            )
-            .into());
-        }
         let ids = self.all_ids();
         let in_grid = |c: [i32; 2]| c.iter().all(|v| (-LIMIT..=LIMIT).contains(v));
         let sound = ids.len() == count
@@ -482,6 +497,25 @@ mod tests {
         assert!(d.shift(&[a, b].into(), [2, 0]));
         d.remove(&[b].into());
         assert!(d.links.is_empty());
+        assert!(d.validate().is_ok());
+    }
+
+    #[test]
+    fn a_group_at_the_edge_does_not_move_at_all() {
+        let mut d = Diagram::default();
+        let a = d.add_node(Kind::Server, [LIMIT - 1, 0]).unwrap();
+        let b = d.add_node(Kind::Server, [LIMIT, 0]).unwrap();
+        assert!(!d.shift(&[a, b].into(), [1, 0]));
+        assert_eq!(d.node(a).unwrap().cell, [LIMIT - 1, 0]);
+        assert!(d.shift(&[a, b].into(), [-1, 0]));
+    }
+
+    #[test]
+    fn a_large_diagram_stays_valid() {
+        let mut d = Diagram::default();
+        for i in 0..6000 {
+            d.add_text([i % 100, i / 100]);
+        }
         assert!(d.validate().is_ok());
     }
 
