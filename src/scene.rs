@@ -2,10 +2,10 @@
 //! The canvas and the SVG export both draw this list, so they cannot disagree.
 
 use crate::iso::View;
-use crate::model::{Arrows, Diagram, Id, Link, Node};
+use crate::model::{Arrows, Diagram, Id, Node};
 use crate::theme::{self, Board};
 use eframe::egui::Color32;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Font {
@@ -286,18 +286,13 @@ pub fn board_cells(d: &Diagram) -> ([i32; 2], [i32; 2]) {
 }
 
 /// World points a link goes through: along one grid axis, then the other.
-pub fn route(d: &Diagram, link: &Link) -> Option<Vec<[f32; 2]>> {
-    let (a, b) = (d.node(link.from)?, d.node(link.to)?);
+fn route(a: &Node, b: &Node, flip: bool) -> Option<Vec<[f32; 2]>> {
     let centre = |cell: [i32; 2], size: u8| {
         let h = f32::from(size) / 2.0;
         [cell[0] as f32 + h, cell[1] as f32 + h]
     };
     let (p, q) = (centre(a.cell, a.size), centre(b.cell, b.size));
-    let elbow = if link.flip {
-        [p[0], q[1]]
-    } else {
-        [q[0], p[1]]
-    };
+    let elbow = if flip { [p[0], q[1]] } else { [q[0], p[1]] };
     let mut points = vec![p, elbow, q];
     points.dedup_by(|x, y| (x[0] - y[0]).abs() + (x[1] - y[1]).abs() < 1e-3);
     if points.len() < 2 {
@@ -317,23 +312,9 @@ pub fn route(d: &Diagram, link: &Link) -> Option<Vec<[f32; 2]>> {
 }
 
 /// Where a block's name goes: in front of it, on a side no link comes out of.
-fn label_place(d: &Diagram, n: &Node) -> ([f32; 2], bool) {
+fn label_place(n: &Node, ends: &[[f32; 2]]) -> ([f32; 2], bool) {
     let h = f32::from(n.size) / 2.0;
     let centre = [n.cell[0] as f32 + h, n.cell[1] as f32 + h];
-    let ends: Vec<[f32; 2]> = d
-        .links
-        .iter()
-        .filter(|l| l.from == n.id || l.to == n.id)
-        .filter_map(|l| {
-            let route = route(d, l)?;
-            let end = if l.from == n.id {
-                route.first()
-            } else {
-                route.last()
-            };
-            end.map(|p| [p[0] - centre[0], p[1] - centre[1]])
-        })
-        .collect();
     let out = h + 0.22;
     // Front left, front right, back right, back left.
     let sides = [
@@ -345,7 +326,7 @@ fn label_place(d: &Diagram, n: &Node) -> ([f32; 2], bool) {
     let free = sides.iter().find(|(side, _)| {
         !ends
             .iter()
-            .any(|e| e[0] * side[0] + e[1] * side[1] > h * 0.5)
+            .any(|e| (e[0] - centre[0]) * side[0] + (e[1] - centre[1]) * side[1] > h * 0.5)
     });
     let (side, turned) = *free.unwrap_or(&sides[0]);
     // Behind, the name must clear the height of the block, which hides the floor there.
@@ -451,21 +432,31 @@ pub fn build(
         b.floor_text(&t.text, at, t.turned, size, colors.ink, Font::Display);
     }
 
-    let (selected_links, other_links): (Vec<_>, Vec<_>) =
-        d.links.iter().partition(|l| selection.contains(&l.id));
-    for (l, selected) in other_links
+    let nodes_by_id: HashMap<_, _> = d.nodes.iter().map(|n| (n.id, n)).collect();
+    let mut link_ends: HashMap<Id, Vec<[f32; 2]>> = HashMap::new();
+    let (selected_links, other_links): (Vec<_>, Vec<_>) = d
+        .links
+        .iter()
+        .filter_map(|l| {
+            let points = route(nodes_by_id.get(&l.from)?, nodes_by_id.get(&l.to)?, l.flip)?;
+            link_ends.entry(l.from).or_default().push(points[0]);
+            link_ends
+                .entry(l.to)
+                .or_default()
+                .push(points[points.len() - 1]);
+            Some((l, points))
+        })
+        .partition(|(l, _)| selection.contains(&l.id));
+    for ((l, points), selected) in other_links
         .into_iter()
         .map(|l| (l, false))
         .chain(selected_links.into_iter().map(|l| (l, true)))
     {
-        let Some(points) = route(d, l) else {
-            continue;
-        };
+        let last = points.len() - 1;
         b.owner = Some(l.id);
         let color = if selected { accent } else { colors.ink };
         let width = if selected { 3.5 } else { 1.8 };
         b.line(&points, color, width, l.dashed);
-        let last = points.len() - 1;
         if l.arrows != Arrows::None {
             arrow_head(&mut b, points[last], points[last - 1], color);
         }
@@ -490,7 +481,8 @@ pub fn build(
         if selection.contains(&n.id) {
             outline(&mut b, n.cell, [i32::from(n.size); 2], accent, 3.0);
         }
-        let (at, turned) = label_place(d, n);
+        let ends = link_ends.get(&n.id).map_or(&[][..], Vec::as_slice);
+        let (at, turned) = label_place(n, ends);
         b.floor_text(&n.label, at, turned, 15.0, colors.label, Font::Text);
         if !n.label.is_empty() {
             b.plate_last(colors.platform);
@@ -514,10 +506,32 @@ mod tests {
     fn a_name_avoids_the_side_a_link_uses() {
         let mut d = Diagram::default();
         let a = d.add_node(Kind::Server, [0, 0]).unwrap();
-        assert!(!label_place(&d, d.node(a).unwrap()).1);
+        let view = View { iso: false };
+        let name = |d: &Diagram| {
+            build(
+                d,
+                view,
+                theme::board(false),
+                &Default::default(),
+                Color32::RED,
+            )
+            .into_iter()
+            .find_map(|item| match item.shape {
+                Shape::Text {
+                    at,
+                    x_axis,
+                    font: Font::Text,
+                    ..
+                } if item.owner == Some(a) => Some((view.unproject(at), x_axis)),
+                _ => None,
+            })
+            .unwrap()
+        };
+        assert_eq!(name(&d).1, [1.0, 0.0]);
         let front = d.add_node(Kind::Server, [0, 3]).unwrap();
         d.connect(a, front);
-        let (at, turned) = label_place(&d, d.node(a).unwrap());
-        assert!(turned && at[0] > 1.0);
+        let (at, x_axis) = name(&d);
+        assert_eq!(x_axis, [0.0, -1.0]);
+        assert!(at[0] > 1.0);
     }
 }
