@@ -296,4 +296,3 @@ fn nothing(app: &App, ui: &mut Ui) {
         ui.label(theme::muted(*tip));
     }
 }
-
