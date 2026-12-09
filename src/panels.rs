@@ -4,7 +4,7 @@ use crate::app::{App, Tool};
 use crate::canvas;
 use crate::i18n::tr;
 use crate::iso::View;
-use crate::model::{Arrows, Id, Kind, Tint};
+use crate::model::{Arrows, Id, Kind, LIMIT, Tint};
 use crate::scene::Builder;
 use crate::tf;
 use crate::theme::{self, pal};
@@ -208,7 +208,7 @@ fn one(app: &mut App, ui: &mut Ui, id: Id) {
         ui.label(theme::eyebrow(tr("Dimensions (cases)", "Size (cells)")));
         ui.horizontal(|ui| {
             for side in &mut zone.size {
-                ui.add(DragValue::new(side).range(1..=100).speed(0.1));
+                ui.add(DragValue::new(side).range(1..=2 * LIMIT + 1).speed(0.1));
             }
         });
         ui.label(theme::eyebrow(tr("Couleur", "Colour")));
@@ -296,3 +296,4 @@ fn nothing(app: &App, ui: &mut Ui) {
         ui.label(theme::muted(*tip));
     }
 }
+
